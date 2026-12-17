@@ -1,21 +1,51 @@
 {
   "office": {
-    "name": "",
-    "ceo": "",
-    "position": "대표 공인중개사",
-    "phone": "",
-    "mobile": "",
-    "regNo": "",
+    "name": "흥준사이부동산공인중개사사무소",
+    "ceo": "이흥준",
+    "position": "대표",
+    "phone": "010-7122-4706",
+    "mobile": "010-7122-4706",
+    "regNo": "11500-2026-00105",
     "bizNo": "",
-    "address": "",
-    "kakao": "",
+    "address": "서울특별시 강서구 허준로 198,406호",
+    "kakao": "https://open.kakao.com/o/s4GBKS1i",
     "slogan": "",
     "callMobile": true,
-    "logo": "",
-    "photo": ""
+    "logo": "기본_반전로고.png",
+    "photo": "누끼 한 3.png"
   },
-  "area": "",
+  "area": "강서구·염창·등촌·가양·마곡·내발산",
   "color": "#1f5fd1",
-  "regions": [],
-  "groups": []
+  "regions": [
+    {
+      "code": "11500",
+      "name": "서울 강서구"
+    }
+  ],
+  "groups": [
+    {
+      "name": "강서구",
+      "code": "11500"
+    },
+    {
+      "name": "염창·등촌·가양·마곡·내발산",
+      "code": "11500",
+      "dongs": [
+        "염창동",
+        "등촌동",
+        "가양동",
+        "마곡동",
+        "내발산동"
+      ]
+    }
+  ],
+  "news": {
+    "extra": [
+      "염창역",
+      "가양역",
+      "발산역",
+      "마곡역"
+    ]
+  },
+  "shop": true
 }
