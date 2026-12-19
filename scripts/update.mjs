@@ -3,6 +3,7 @@
 // 직접 실행: SERVICE_KEY=... node scripts/update.mjs
 import { writeFileSync, readFileSync, existsSync, mkdirSync, rmSync } from 'node:fs';
 import { loadConfig, groupOf, short, baseDong, ROOT } from './config.mjs';
+import { fetchXml } from './fetch.mjs';
 
 const cfg = loadConfig();
 if (!cfg.ready) { console.log('config.json 이 아직 비어 있어서 실거래가는 건너뛰어요. (설정 도우미로 만든 config.json 을 올려 주세요)'); process.exit(0); }
@@ -47,7 +48,7 @@ async function fetchMonth(lawd, ym) {
   let last;
   for (const api of APIS) {
     API = api;
-    try { const r = await fetchMonth1(lawd, ym); apiFixed = true; console.log('사용하는 API:', api.split('/')[4]); return r; } catch (e) { last = e; }
+    try { const r = await fetchMonth1(lawd, ym); apiFixed = true; console.log('사용하는 API:', api.split('/')[4]); return r; } catch (e) { last = e; if (!e.code) break; } // 연결 실패는 다른 API도 같은 서버라 바로 멈춰요
   }
   throw last;
 }
@@ -55,13 +56,15 @@ async function fetchMonth1(lawd, ym) {
   const items = [];
   for (let page = 1; page < 50; page++) {
     const url = `${API}?serviceKey=${encodeURIComponent(KEY)}&LAWD_CD=${lawd}&DEAL_YMD=${ym}&numOfRows=1000&pageNo=${page}`;
-    let xml = '';
-    for (let t = 0; t < 4; t++) {
-      try { const r = await fetch(url); xml = await r.text(); if (r.ok && xml.includes('<resultCode>')) break; } catch (e) { xml = String(e); }
-      await sleep(1500 * (t + 1));
-    }
+    let xml;
+    try { xml = await fetchXml(url); }
+    catch (e) { throw new Error(`${lawd} ${ym}: ${e.message}`); }
     const code = tag(xml, 'resultCode') || (xml.match(/<returnReasonCode>(\d+)/) || [])[1];
-    if (code !== '000' && code !== '00') throw new Error(`${lawd} ${ym}: ${ERR[code] || tag(xml, 'resultMsg') || tag(xml, 'returnAuthMsg') || xml.slice(0, 200)}`);
+    if (code !== '000' && code !== '00') {
+      const e = new Error(`${lawd} ${ym}: ${ERR[code] || tag(xml, 'resultMsg') || tag(xml, 'returnAuthMsg') || xml.slice(0, 200)}`);
+      e.code = code; e.fatal = ['20', '22', '30', '31'].includes(code);
+      throw e;
+    }
     for (const p of xml.split('<item>').slice(1)) {
       items.push({
         apt: tag(p, 'aptNm') || tag(p, '아파트'), dong: tag(p, 'umdNm') || tag(p, '법정동'),
@@ -90,6 +93,8 @@ for (const { code: lawd, name } of cfg.regions) {
     else {
       try { items = await fetchMonth(lawd, ym); fresh++; }
       catch (e) {
+        // 인증키·활용신청·호출 한도 오류는 다음 달도 똑같이 실패해요 → 바로 알리고 멈춰요
+        if (e.fatal) { console.log(`::error::국토부 자료를 받지 못했어요: ${e.message}`); process.exit(1); }
         if (++fails <= 3) console.log(`::warning::${e.message}`);
         if (fresh === 0 && fails >= 3) { console.log(`::error::국토부 자료를 받지 못했어요: ${e.message}`); process.exit(1); }
         continue;
@@ -210,4 +215,9 @@ parts.forEach((p, n) => writeFileSync(new URL(`${n}.json`, HDIR), JSON.stringify
 console.log('목록', D.length, '건, 최신 거래일', new Date(latest * 864e5).toISOString().slice(0, 10));
 
 // 상가 실거래가 (config.json 에 "shop": true 일 때만)
-if (cfg.shop) { const { runShop } = await import('./shop.mjs'); await runShop(cfg, KEY); }
+// 상가 전용 인증키는 SERVICE_KEY_2 에, 없으면 SERVICE_KEY 로 받아요.
+if (cfg.shop) {
+  const { runShop } = await import('./shop.mjs');
+  const SHOP_KEY = process.env.SERVICE_KEY_2 || KEY;
+  await runShop(cfg, SHOP_KEY, SHOP_KEY === KEY ? '' : KEY);
+}

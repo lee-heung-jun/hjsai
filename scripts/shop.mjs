@@ -3,8 +3,10 @@
 // 공공데이터포털에서 '국토교통부_상업업무용 부동산 매매 실거래가 자료'를 따로 활용신청해야 해요 (같은 인증키).
 import { writeFileSync, readFileSync, existsSync, mkdirSync } from 'node:fs';
 import { groupOf, baseDong, ROOT } from './config.mjs';
+import { fetchXml } from './fetch.mjs';
 
 const API = process.env.SHOP_API || 'https://apis.data.go.kr/1613000/RTMSDataSvcNrgTrade/getRTMSDataSvcNrgTrade';
+const DATA = new URL('data/', ROOT);
 const MONTHS = 37;        // 약 3년 (상가는 거래가 적어서 넓게 봐요)
 const CACHE_AFTER = 3;    // 3달보다 오래된 달은 data/cache 에 보관 (신고가 늦게 올라오는 것 대비)
 const pad = n => String(n).padStart(2, '0');
@@ -25,11 +27,9 @@ async function fetchMonth(KEY, lawd, ym) {
   const items = [];
   for (let page = 1; page < 30; page++) {
     const url = `${API}?serviceKey=${encodeURIComponent(KEY)}&LAWD_CD=${lawd}&DEAL_YMD=${ym}&numOfRows=1000&pageNo=${page}`;
-    let xml = '';
-    for (let t = 0; t < 4; t++) {
-      try { const r = await fetch(url); xml = await r.text(); if (r.ok && xml.includes('<resultCode>')) break; } catch (e) { xml = String(e); }
-      await sleep(1500 * (t + 1));
-    }
+    let xml;
+    try { xml = await fetchXml(url); }
+    catch (e) { throw new Error(`${lawd} ${ym}: ${e.message}`); }
     const code = tag(xml, 'resultCode') || (xml.match(/<returnReasonCode>(\d+)/) || [])[1];
     if (code !== '000' && code !== '00') { const e = new Error(`${lawd} ${ym}: ${ERR[code] || tag(xml, 'resultMsg') || tag(xml, 'returnAuthMsg') || xml.slice(0, 200)}`); e.code = code; throw e; }
     const parts = xml.split('<item>').slice(1);
@@ -51,23 +51,17 @@ async function fetchMonth(KEY, lawd, ym) {
   return items;
 }
 
-export async function runShop(cfg, KEY) {
-  const DATA = new URL('data/', ROOT), CACHE = new URL('cache/', DATA);
+async function runShopOnce(cfg, KEY) {
+  const CACHE = new URL('cache/', DATA);
   mkdirSync(CACHE, { recursive: true });
   const all = [], recent = new Set(months().slice(0, CACHE_AFTER));
   let fetched = 0;
-  try {
-    for (const r of cfg.regions) for (const ym of months()) {
-      const cf = new URL(`shop_${r.code}_${ym}.json`, CACHE);
-      let items;
-      if (!recent.has(ym) && existsSync(cf)) items = JSON.parse(readFileSync(cf, 'utf8'));
-      else { items = await fetchMonth(KEY, r.code, ym); fetched++; if (!recent.has(ym)) writeFileSync(cf, JSON.stringify(items)); await sleep(150); }
-      for (const x of items) all.push({ ...x, lawd: r.code });
-    }
-  } catch (e) {
-    console.log(`::warning::상가 실거래가를 받지 못했어요: ${e.message}`);
-    writeFileSync(new URL('shop.json', DATA), JSON.stringify({ updated: new Date().toISOString(), error: e.code === '20' ? 'apply' : 'fail', msg: e.message, groups: cfg.groups.map(g => g.name), items: [] }));
-    return;
+  for (const r of cfg.regions) for (const ym of months()) {
+    const cf = new URL(`shop_${r.code}_${ym}.json`, CACHE);
+    let items;
+    if (!recent.has(ym) && existsSync(cf)) items = JSON.parse(readFileSync(cf, 'utf8'));
+    else { items = await fetchMonth(KEY, r.code, ym); fetched++; if (!recent.has(ym)) writeFileSync(cf, JSON.stringify(items)); await sleep(150); }
+    for (const x of items) all.push({ ...x, lawd: r.code });
   }
   // 지역 버튼에 맞추고 날짜 순으로
   const rows = [];
@@ -87,4 +81,17 @@ export async function runShop(cfg, KEY) {
   };
   writeFileSync(new URL('shop.json', DATA), JSON.stringify(out));
   console.log('상가 실거래', rows.length, '건 (새로 받은 달', fetched, '개)');
+}
+
+export async function runShop(cfg, KEY, ALT_KEY) {
+  try { await runShopOnce(cfg, KEY); return; }
+  catch (e) {
+    // 상가 전용 키(SERVICE_KEY_2)로 안 되면 같은 계정의 SERVICE_KEY 로 한 번 더 시도해요
+    if (ALT_KEY && ALT_KEY !== KEY && ['20', '30', '31'].includes(e.code)) {
+      console.log(`::warning::상가 전용 키(SERVICE_KEY_2)로 받지 못해 SERVICE_KEY 로 다시 시도해요: ${e.message}`);
+      try { await runShopOnce(cfg, ALT_KEY); return; } catch (e2) { e = e2; }
+    }
+    console.log(`::warning::상가 실거래가를 받지 못했어요: ${e.message}`);
+    writeFileSync(new URL('shop.json', DATA), JSON.stringify({ updated: new Date().toISOString(), error: e.code === '20' ? 'apply' : 'fail', msg: e.message, groups: cfg.groups.map(g => g.name), items: [] }));
+  }
 }
